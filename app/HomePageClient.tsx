@@ -202,7 +202,7 @@ export default function HomePageClient() {
       }
     }
     if (schedule === "loading") void refresh();
-    const timer = window.setInterval(refresh, 30_000);
+    const timer = window.setInterval(refresh, 15 * 60_000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       controller.abort();
