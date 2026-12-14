@@ -39,5 +39,23 @@ test("een les boeken bij Arn komt tot de bevestiging", async ({ page }) => {
       body: { name: "Test Speler", phone: "+31612345678", players: 3, slotIds: [slot.id], trainerId: "arn" },
     },
   ]);
+  await page.getByRole("button", { name: "Nog meer slots boeken" }).click();
+  await page.locator(".bk-cell--avail").first().click();
+  await expect(page.locator(".bk-slot-time")).toHaveText(["11:00"]);
+  await page.locator(".bk-slot-row").click();
+  await expect(page.locator(".player-btn").last()).toBeDisabled();
+  await expect(page.getByLabel("Naam")).toHaveValue("Test Speler");
+  await page.locator(".other-trainer-chip", { hasText: "Wessel" }).click();
+  await page.locator(".bk-cell--avail").first().click();
+  await expect(page.locator(".bk-slot-time")).toHaveText(["10:00"]);
   expect(echteApi).toEqual([]);
+});
+
+test("verstreken tijden en inactieve trainers zijn niet te boeken", async ({ request }) => {
+  const { slots } = await (await request.get("/api/slots")).json();
+  expect(slots.map(s => s.id)).toEqual([90001, 90002, 90003]);
+  for (const trainerId of ["floris", "jose"]) {
+    const res = await request.post("/api/booking", { data: { trainerId, slotIds: [slot.id] } });
+    expect(res.status()).toBe(400);
+  }
 });

@@ -129,6 +129,7 @@ h1, h2, h3, h4,
 
 /* ── page root ── */
 .page-root {
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
   min-height: 100vh;
@@ -1117,7 +1118,8 @@ html.lenis, html.lenis body { height: auto; }
 
 .players-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .player-btn   { background: var(--cream); border: 1.5px solid var(--border); border-radius: 10px; color: var(--muted); font-size: 1rem; font-weight: 700; padding: 12px 0; cursor: pointer; transition: all 0.15s; font-family: inherit; }
-.player-btn:hover         { border-color: var(--court); color: var(--court); }
+.player-btn:disabled      { opacity: 0.4; cursor: not-allowed; }
+.player-btn:hover:enabled { border-color: var(--court); color: var(--court); }
 .player-btn--active       { background: oklch(0.56 0.140 151 / 0.08); border-color: var(--court); color: var(--court); }
 .price-hint               { font-size: 0.88rem; color: var(--muted); margin: 8px 0 0; }
 .price-hint strong        { font-size: 22px; font-weight: 500; color: var(--court); }

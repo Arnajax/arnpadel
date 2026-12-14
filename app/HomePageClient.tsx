@@ -13,6 +13,7 @@ import InstallPrompt from "./components/InstallPrompt";
 import { TRAINERS } from "./_lib/trainers";
 import { PRICE_FROM } from "./_lib/constants";
 import { canonicalPhone, formatPhone, phoneError } from "./_lib/phone";
+import { upcomingSlots } from "./_lib/availability";
 import type { Slot } from "./_lib/slots";
 
 interface FormData {
@@ -97,13 +98,25 @@ export default function HomePageClient({
 }: {
   initialSlots: Slot[];
 }) {
-  const [slots]                     = useState<Slot[]>(initialSlots);
+  const [slots, setSlots]           = useState<Slot[]>(initialSlots);
   const [selectedTrainer, setSelectedTrainer] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedSlotIds, setSelectedSlotIds] = useState<Set<SlotId>>(() => new Set());
-  const [viewYear, setViewYear]     = useState(new Date().getFullYear());
-  const [viewMonth, setViewMonth]   = useState(new Date().getMonth());
-  const [formData, setFormData]     = useState<FormData>({ name: "", phone: "", players: 2 });
+  const [chosenMonth, setChosenMonth] = useState<Date | null>(null);
+  const [formData, setFormData] = useState<FormData>(() => {
+    const empty = { name: "", phone: "", players: 2 };
+    if (typeof window === "undefined") return empty;
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(CONTACT_STORAGE_KEY) || "{}");
+      return {
+        name: typeof saved.name === "string" ? saved.name : "",
+        phone: typeof saved.phone === "string" ? saved.phone : "",
+        players: 2,
+      };
+    } catch {
+      return empty;
+    }
+  });
   const [playersSelected, setPlayersSelected] = useState(false);
   // Telefoon is het enige kanaal waarop we de leerling kunnen bereiken — een typefout
   // betekent een les die niemand komt spelen. Live valideren + het genormaliseerde
@@ -137,21 +150,6 @@ export default function HomePageClient({
 
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem(CONTACT_STORAGE_KEY);
-      if (!saved) return;
-      const parsed = JSON.parse(saved) as Partial<FormData>;
-      setFormData((current) => ({
-        ...current,
-        name: typeof parsed.name === "string" ? parsed.name : current.name,
-        phone: typeof parsed.phone === "string" ? parsed.phone : current.phone,
-      }));
-    } catch {
-      // Ignore corrupt local data.
-    }
-  }, []);
-
-  useEffect(() => {
-    try {
       window.localStorage.setItem(
         CONTACT_STORAGE_KEY,
         JSON.stringify({ name: formData.name, phone: formData.phone })
@@ -165,7 +163,7 @@ export default function HomePageClient({
   // (de bestaande selectedTrainer-effect scrollt dan vanzelf naar de kalender)
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("trainer");
-    if (t && TRAINERS.some((x) => x.id === t)) {
+    if (t && TRAINERS.some((x) => x.id === t && x.bookable)) {
       handleSelectTrainer(t);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -174,17 +172,15 @@ export default function HomePageClient({
   // Slots gefilterd op geselecteerde trainer
   const filteredSlots = useMemo(() => {
     if (!selectedTrainer) return slots;
-    return slots.filter((s) => (s as Slot & { trainer_id?: string }).trainer_id === selectedTrainer);
+    return slots.filter((s) => s.trainer_id === selectedTrainer);
   }, [slots, selectedTrainer]);
 
-  // Spring naar eerste beschikbare maand wanneer trainer wordt gekozen
-  useEffect(() => {
-    if (!selectedTrainer || filteredSlots.length === 0) return;
+  const firstMonth = useMemo(() => {
     const first = filteredSlots.map(s => slotDateKey(s.date)).sort()[0];
-    const d = parseDateLocal(first);
-    setViewYear(d.getFullYear());
-    setViewMonth(d.getMonth());
-  }, [selectedTrainer, filteredSlots]);
+    return first ? parseDateLocal(first) : new Date();
+  }, [filteredSlots]);
+  const viewYear = (chosenMonth ?? firstMonth).getFullYear();
+  const viewMonth = (chosenMonth ?? firstMonth).getMonth();
 
   // Auto-scroll naar kalender bij trainerselectie
   useEffect(() => {
@@ -262,6 +258,8 @@ export default function HomePageClient({
     return arr;
   }, [selectedSlotIds, slotById]);
 
+  const maxPlayers = Math.min(4, ...cartSlots.map(s => s.maxPlayers));
+  const tooManyPlayers = formData.players > maxPlayers;
   const totalPrice = cartSlots.reduce(
     (sum, s) => sum + getPrice(formData.players, getTime(s), s.date),
     0
@@ -277,14 +275,8 @@ export default function HomePageClient({
 
   const today = toDateKey(new Date());
 
-  function prevMonth() {
-    if (viewMonth === 0) { setViewMonth(11); setViewYear(y => y-1); }
-    else setViewMonth(m => m-1);
-  }
-  function nextMonth() {
-    if (viewMonth === 11) { setViewMonth(0); setViewYear(y => y+1); }
-    else setViewMonth(m => m+1);
-  }
+  function prevMonth() { setChosenMonth(new Date(viewYear, viewMonth - 1, 1)); }
+  function nextMonth() { setChosenMonth(new Date(viewYear, viewMonth + 1, 1)); }
   function handleSelectDate(key: string) {
     setSelectedDate(key);
     setError(null);
@@ -305,8 +297,11 @@ export default function HomePageClient({
       return next;
     });
   }
-  function handleSelectTrainer(trainerId: string) {
-    setSelectedTrainer(trainerId);
+  function resetSelection() {
+    // De gebruiker kan al verder klikken terwijl de bevestiging nog beweegt.
+    const booked = new Set(successData?.bookedSlots.map(s => s.id));
+    setChosenMonth(null);
+    setSlots(current => upcomingSlots(current.filter(s => s.trainer_id !== selectedTrainer || !booked.has(s.id))));
     setSelectedDate(null);
     setSelectedSlotIds(new Set());
     setError(null);
@@ -314,29 +309,30 @@ export default function HomePageClient({
     setGolfRustig(false);
     setSubmitting(false);
   }
+  function handleSelectTrainer(trainerId: string) {
+    if (submitting && !successData) return;
+    resetSelection();
+    setSelectedTrainer(trainerId);
+  }
   function handleBackToTrainers() {
+    if (submitting && !successData) return;
+    resetSelection();
     setSelectedTrainer(null);
-    setSuccessData(null);
-    setGolfRustig(false);
-    setSubmitting(false);
-    setSelectedDate(null);
-    setSelectedSlotIds(new Set());
-    setError(null);
     setTimeout(() => bookingRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   }
   function handleBookMore() {
-    // Behoud trainer + datum, wis selectie + success
-    setSuccessData(null);
-    setGolfRustig(false);
-    setSubmitting(false);
-    setSelectedSlotIds(new Set());
-    setError(null);
+    resetSelection();
     setTimeout(() => calendarRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (selectedSlotIds.size === 0) { setError("Selecteer eerst minstens één tijdslot."); return; }
+    if (submitting || tooManyPlayers) return;
+    if (upcomingSlots(cartSlots).length !== cartSlots.length) {
+      setError("Een gekozen tijd is al voorbij. Haal die uit je selectie.");
+      return;
+    }
     if (!phoneCanon) { setError(phoneError(formData.phone) ?? "Vul je 06-nummer in."); return; }
     setSubmitting(true);
     setError(null);
@@ -350,7 +346,7 @@ export default function HomePageClient({
           phone: phoneCanon,
           players: formData.players,
           slotIds,
-          trainerId: selectedTrainer ?? "arn",
+          trainerId: selectedTrainer,
         }),
       });
       const payload = await res.json().catch(() => null) as
@@ -389,6 +385,65 @@ export default function HomePageClient({
       setSubmitting(false);
     }
   }
+
+  const confirmation = successData && (
+    <div className="success-block" ref={successRef}>
+      <CheckCircle/>
+      <h3 className="success-title">Aanvraag verzonden! 🎾</h3>
+      <p className="success-sub">
+        {successData.bookedSlots.length === 1
+          ? `Je aanvraag is ontvangen. ${successData.trainerName.split(" ")[0]} neemt zo spoedig mogelijk contact op via WhatsApp.`
+          : `Je ${successData.bookedSlots.length} aanvragen zijn ontvangen. ${successData.trainerName.split(" ")[0]} neemt zo spoedig mogelijk contact op via WhatsApp.`}
+      </p>
+      <div className="success-card">
+        <div className="success-card-row">
+          <span className="success-card-label">Naam</span>
+          <span className="success-card-value">{successData.name}</span>
+        </div>
+        <div className="success-card-row">
+          <span className="success-card-label">Trainer</span>
+          <span className="success-card-value">{successData.trainerName}</span>
+        </div>
+        <div className="success-card-row">
+          <span className="success-card-label">Spelers</span>
+          <span className="success-card-value">{successData.players}</span>
+        </div>
+        <div className="success-card-row" style={{ alignItems: "flex-start" }}>
+          <span className="success-card-label">{successData.bookedSlots.length === 1 ? "Slot" : `Slots (${successData.bookedSlots.length})`}</span>
+          <span className="success-card-value" style={{ textAlign: "right" }}>
+            {successData.bookedSlots.map((s) => {
+              const t = getTime(s);
+              const p = getPrice(successData.players, t, s.date);
+              return (
+                <span key={s.id} style={{ display: "block" }}>
+                  ✅ {DAY_FULL_NL[parseDateLocal(slotDateKey(s.date)).getDay()]}{" "}
+                  {parseDateLocal(slotDateKey(s.date)).getDate()}{" "}
+                  {MONTH_SHORT_NL[parseDateLocal(slotDateKey(s.date)).getMonth()]} · {t}
+                  {successData.bookedSlots.length > 1 && <> — €{p}</>}
+                </span>
+              );
+            })}
+            {successData.failedSlots.map((f, i) => (
+              <span key={`f-${i}`} style={{ display: "block", color: "#a00" }}>
+                ❌ {f.slot
+                  ? `${DAY_FULL_NL[parseDateLocal(slotDateKey(f.slot.date)).getDay()]} ${parseDateLocal(slotDateKey(f.slot.date)).getDate()} ${MONTH_SHORT_NL[parseDateLocal(slotDateKey(f.slot.date)).getMonth()]} · ${getTime(f.slot)}`
+                  : "onbekend slot"}
+                {" "}
+                <small>({f.error})</small>
+              </span>
+            ))}
+          </span>
+        </div>
+        <div className="success-card-row success-card-row--total">
+          <span className="success-card-label">Totaal</span>
+          <span className="success-card-total">€{successData.total}</span>
+        </div>
+      </div>
+      <button className="btn-primary" style={{ marginTop:24 }} onClick={handleBookMore}>
+        Nog meer slots boeken
+      </button>
+    </div>
+  );
 
   const daySlots = selectedDate ? (slotsByDate.get(selectedDate) ?? []) : [];
   const selectedTrainerData = TRAINERS.find(t => t.id === selectedTrainer);
@@ -514,62 +569,7 @@ export default function HomePageClient({
                     Geen beschikbare lessen bij {selectedTrainerData?.name ?? "deze trainer"} — check later opnieuw of kies een andere trainer.
                   </div>
                   ) : successData && golfRustig ? (
-                  <div className="success-block" ref={successRef}>
-                    <CheckCircle/>
-                    <h3 className="success-title">Aanvraag verzonden! 🎾</h3>
-                    <p className="success-sub">
-                      {successData.bookedSlots.length === 1
-                        ? `Je aanvraag is ontvangen. ${successData.trainerName.split(" ")[0]} neemt zo spoedig mogelijk contact op via WhatsApp.`
-                        : `Je ${successData.bookedSlots.length} aanvragen zijn ontvangen. ${successData.trainerName.split(" ")[0]} neemt zo spoedig mogelijk contact op via WhatsApp.`}
-                    </p>
-                    <div className="success-card">
-                      <div className="success-card-row">
-                        <span className="success-card-label">Naam</span>
-                        <span className="success-card-value">{successData.name}</span>
-                      </div>
-                      <div className="success-card-row">
-                        <span className="success-card-label">Trainer</span>
-                        <span className="success-card-value">{successData.trainerName}</span>
-                      </div>
-                      <div className="success-card-row">
-                        <span className="success-card-label">Spelers</span>
-                        <span className="success-card-value">{successData.players}</span>
-                      </div>
-                      <div className="success-card-row" style={{ alignItems: "flex-start" }}>
-                        <span className="success-card-label">{successData.bookedSlots.length === 1 ? "Slot" : `Slots (${successData.bookedSlots.length})`}</span>
-                        <span className="success-card-value" style={{ textAlign: "right" }}>
-                          {successData.bookedSlots.map((s) => {
-                            const t = getTime(s);
-                            const p = getPrice(successData.players, t, s.date);
-                            return (
-                              <span key={s.id} style={{ display: "block" }}>
-                                ✅ {DAY_FULL_NL[parseDateLocal(slotDateKey(s.date)).getDay()]}{" "}
-                                {parseDateLocal(slotDateKey(s.date)).getDate()}{" "}
-                                {MONTH_SHORT_NL[parseDateLocal(slotDateKey(s.date)).getMonth()]} · {t}
-                                {successData.bookedSlots.length > 1 && <> — €{p}</>}
-                              </span>
-                            );
-                          })}
-                          {successData.failedSlots.map((f, i) => (
-                            <span key={`f-${i}`} style={{ display: "block", color: "#a00" }}>
-                              ❌ {f.slot
-                                ? `${DAY_FULL_NL[parseDateLocal(slotDateKey(f.slot.date)).getDay()]} ${parseDateLocal(slotDateKey(f.slot.date)).getDate()} ${MONTH_SHORT_NL[parseDateLocal(slotDateKey(f.slot.date)).getMonth()]} · ${getTime(f.slot)}`
-                                : "onbekend slot"}
-                              {" "}
-                              <small>({f.error})</small>
-                            </span>
-                          ))}
-                        </span>
-                      </div>
-                      <div className="success-card-row success-card-row--total">
-                        <span className="success-card-label">Totaal</span>
-                        <span className="success-card-total">€{successData.total}</span>
-                      </div>
-                    </div>
-                    <button className="btn-primary" style={{ marginTop:24 }} onClick={handleBookMore}>
-                      Nog meer slots boeken
-                    </button>
-                  </div>
+                    confirmation
                   ) : (
                     /* De boeking gaat met een golf vanaf de bevestigknop over in het successcherm
                        (Arn, 19 nov 2026: libraries.dev/waves). Met minder beweging: een overvloeier. */
@@ -580,62 +580,7 @@ export default function HomePageClient({
                       type="vertical"
                       palette="green"
                       revealedContent={successData ? <div className="golf-succes" style={{ paddingTop: succesTop }}>
-                    <div className="success-block" ref={successRef}>
-                      <CheckCircle/>
-                      <h3 className="success-title">Aanvraag verzonden! 🎾</h3>
-                      <p className="success-sub">
-                        {successData.bookedSlots.length === 1
-                          ? `Je aanvraag is ontvangen. ${successData.trainerName.split(" ")[0]} neemt zo spoedig mogelijk contact op via WhatsApp.`
-                          : `Je ${successData.bookedSlots.length} aanvragen zijn ontvangen. ${successData.trainerName.split(" ")[0]} neemt zo spoedig mogelijk contact op via WhatsApp.`}
-                      </p>
-                      <div className="success-card">
-                        <div className="success-card-row">
-                          <span className="success-card-label">Naam</span>
-                          <span className="success-card-value">{successData.name}</span>
-                        </div>
-                        <div className="success-card-row">
-                          <span className="success-card-label">Trainer</span>
-                          <span className="success-card-value">{successData.trainerName}</span>
-                        </div>
-                        <div className="success-card-row">
-                          <span className="success-card-label">Spelers</span>
-                          <span className="success-card-value">{successData.players}</span>
-                        </div>
-                        <div className="success-card-row" style={{ alignItems: "flex-start" }}>
-                          <span className="success-card-label">{successData.bookedSlots.length === 1 ? "Slot" : `Slots (${successData.bookedSlots.length})`}</span>
-                          <span className="success-card-value" style={{ textAlign: "right" }}>
-                            {successData.bookedSlots.map((s) => {
-                              const t = getTime(s);
-                              const p = getPrice(successData.players, t, s.date);
-                              return (
-                                <span key={s.id} style={{ display: "block" }}>
-                                  ✅ {DAY_FULL_NL[parseDateLocal(slotDateKey(s.date)).getDay()]}{" "}
-                                  {parseDateLocal(slotDateKey(s.date)).getDate()}{" "}
-                                  {MONTH_SHORT_NL[parseDateLocal(slotDateKey(s.date)).getMonth()]} · {t}
-                                  {successData.bookedSlots.length > 1 && <> — €{p}</>}
-                                </span>
-                              );
-                            })}
-                            {successData.failedSlots.map((f, i) => (
-                              <span key={`f-${i}`} style={{ display: "block", color: "#a00" }}>
-                                ❌ {f.slot
-                                  ? `${DAY_FULL_NL[parseDateLocal(slotDateKey(f.slot.date)).getDay()]} ${parseDateLocal(slotDateKey(f.slot.date)).getDate()} ${MONTH_SHORT_NL[parseDateLocal(slotDateKey(f.slot.date)).getMonth()]} · ${getTime(f.slot)}`
-                                  : "onbekend slot"}
-                                {" "}
-                                <small>({f.error})</small>
-                              </span>
-                            ))}
-                          </span>
-                        </div>
-                        <div className="success-card-row success-card-row--total">
-                          <span className="success-card-label">Totaal</span>
-                          <span className="success-card-total">€{successData.total}</span>
-                        </div>
-                      </div>
-                      <button className="btn-primary" style={{ marginTop:24 }} onClick={handleBookMore}>
-                        Nog meer slots boeken
-                      </button>
-                    </div>
+                        {confirmation}
                       </div> : null}
                       onFinish={(klaar) => {
                         if (!klaar) return;
@@ -742,7 +687,7 @@ export default function HomePageClient({
                                       <li key={s.id} className="bk-cart-row">
                                         <span className="bk-cart-label">
                                           {DAY_FULL_NL[d.getDay()].slice(0,2)} {d.getDate()} {MONTH_SHORT_NL[d.getMonth()]} · {t}
-                                          <small className="bk-cart-meta"> · {s.duration} min</small>
+                                          <small className="bk-cart-meta"> · {s.duration}&nbsp;min</small>
                                         </span>
                                         <span className="bk-cart-price">€{getPrice(formData.players, t, s.date)}</span>
                                         <button
@@ -766,7 +711,8 @@ export default function HomePageClient({
                                     {[1,2,3,4].map(n => (
                                       <button
                                         key={n} type="button"
-                                        className={`player-btn${playersSelected && formData.players === n ? " player-btn--active" : ""}`}
+                                        disabled={n > maxPlayers}
+                                        className={`player-btn${n <= maxPlayers && playersSelected && formData.players === n ? " player-btn--active" : ""}`}
                                         onClick={() => {
                                           setFormData(f => ({ ...f, players: n }));
                                           setPlayersSelected(true);
@@ -774,7 +720,10 @@ export default function HomePageClient({
                                       >{n}</button>
                                     ))}
                                   </div>
-                                  {playersSelected && (
+                                  {maxPlayers < 4 && (
+                                    <p className="price-hint" role="status">Maximaal {maxPlayers} {maxPlayers === 1 ? "speler" : "spelers"} per les.</p>
+                                  )}
+                                  {playersSelected && !tooManyPlayers && (
                                     <p className="price-hint">
                                       {cartSlots.length === 1
                                         ? <>Prijs: <strong style={{ color:"#16a34a" }}>€{totalPrice}</strong> <small style={{ color:"#6b7280" }}>(incl. €{getBaanhuur(getTime(cartSlots[0]), cartSlots[0].date)} baanhuur)</small></>
@@ -811,7 +760,7 @@ export default function HomePageClient({
                                         : "Hier sturen we je bevestiging naartoe via WhatsApp."}
                                   </p>
                                 </div>
-                                <button type="submit" ref={submitRef} disabled={submitting || !phoneCanon} className="btn-confirm">
+                                <button type="submit" ref={submitRef} disabled={submitting || tooManyPlayers || !phoneCanon} className="btn-confirm">
                                   {submitting
                                     ? <span className="spinner-row"><ThinkingOrb state="composing" size={20} theme="dark" aria-label="Boeking versturen…" />Versturen…</span>
                                     : cartSlots.length === 1
@@ -974,9 +923,7 @@ export default function HomePageClient({
           <div className="footer-col">
             <h4 className="footer-col-head">Trainers</h4>
             <ul className="footer-col-list">
-              <li>Arn Braunschweiger</li>
-              <li>Wessel Molenkamp</li>
-              <li>Floris Coffeng</li>
+              {TRAINERS.map(t => <li key={t.id}>{t.name}</li>)}
             </ul>
           </div>
           <div className="footer-col">
