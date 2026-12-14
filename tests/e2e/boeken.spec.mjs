@@ -39,5 +39,68 @@ test("een les boeken bij Arn komt tot de bevestiging", async ({ page }) => {
       body: { name: "Test Speler", phone: "+31612345678", players: 3, slotIds: [slot.id], trainerId: "arn" },
     },
   ]);
+  await page.getByRole("button", { name: "Nog meer slots boeken" }).click();
+  await page.locator(".bk-cell--avail").first().click();
+  await expect(page.locator(".bk-slot-time")).toHaveText(["11:00"]);
+  await page.locator(".bk-slot-row").click();
+  await expect(page.locator(".player-btn").last()).toBeDisabled();
+  await expect(page.getByLabel("Naam")).toHaveValue("Test Speler");
+  await page.locator(".other-trainer-chip", { hasText: "Wessel" }).click();
+  await page.locator(".bk-cell--avail").first().click();
+  await expect(page.locator(".bk-slot-time")).toHaveText(["10:00"]);
   expect(echteApi).toEqual([]);
+});
+
+test("verstreken tijden en inactieve trainers zijn niet te boeken", async ({ request }) => {
+  const { slots } = await (await request.get("/api/slots")).json();
+  expect(slots.map(s => s.id)).toEqual([90001, 90002, 90003]);
+  for (const trainerId of ["floris", "jose"]) {
+    const res = await request.post("/api/booking", { data: { trainerId, slotIds: [slot.id] } });
+    expect(res.status()).toBe(400);
+  }
+});
+
+test("kalender ververst bij terugkeer en verbergt tijden bij storing", async ({ page }) => {
+  let tijden = ["10:00", "11:00"];
+  await page.route("**/api/slots", route => tijden.length ? route.fulfill({
+    json: { slots: tijden.map(time => ({ id: time, date: slot.datum, time, duration: 60, maxPlayers: 4, trainer_id: "arn" })) },
+  }) : route.fulfill({ status: 503, json: {} }));
+  await page.goto("/?trainer=arn");
+  await page.locator(".bk-cell--avail").first().click();
+  await page.locator(".bk-slot-row").first().click();
+  tijden = ["11:00"];
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.locator(".bk-slot-time")).toHaveText(["11:00"]);
+  await expect(page.getByText(/Een gekozen tijd is vervallen/)).toBeVisible();
+  await expect(page.locator(".btn-confirm")).toHaveCount(0);
+  tijden = [];
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText(/kunnen de banen nu niet controleren/)).toBeVisible();
+  await expect(page.locator(".bk-cell--avail")).toHaveCount(0);
+  tijden = ["10:00"];
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.locator(".bk-cell--avail")).toHaveCount(1);
+});
+
+test("laatste baan weg bij verzenden geeft een nieuwe keuze en geen bevestiging", async ({ page }) => {
+  let vrij = true;
+  await page.route("**/api/slots", route => route.fulfill({
+    json: { slots: (vrij ? ["10:00", "11:00"] : ["11:00"]).map(time =>
+      ({ id: time, date: slot.datum, time, duration: 60, maxPlayers: 4, trainer_id: "wessel" })) },
+  }));
+  await page.route("**/api/booking", route => {
+    vrij = false;
+    return route.fulfill({ json: { success: false, results: [{ slot_id: "10:00", ok: false }],
+      message: "Geen vrije baan kunnen vinden voor de hele les. Kies een andere tijd." } });
+  });
+  await page.goto("/?trainer=wessel");
+  await page.locator(".bk-cell--avail").first().click();
+  await page.locator(".bk-slot-row").first().click();
+  await page.locator(".player-btn").first().click();
+  await page.getByLabel("Naam").fill("Test Speler");
+  await page.getByLabel("Telefoon").fill("06 12 34 56 78");
+  await page.getByRole("button", { name: "Bevestig boeking" }).click();
+  await expect(page.getByText(/Geen vrije baan/)).toBeVisible();
+  await expect(page.locator(".bk-slot-time")).toHaveText(["11:00"]);
+  await expect(page.locator(".success-card")).toHaveCount(0);
 });

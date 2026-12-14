@@ -1,3 +1,4 @@
+import { TRAINERS } from "./_lib/trainers";
 import type { Metadata, Viewport } from "next";
 import { Inter, Space_Grotesk, Space_Mono } from "next/font/google";
 import PwaRuntime from "./components/PwaRuntime";
@@ -60,20 +61,13 @@ const jsonLd = {
       },
       "image": "https://padelhubhoorn.nl/arn-photo.jpg",
     },
-    {
+    ...TRAINERS.filter(t => t.bookable).map(t => ({
       "@type": "Person",
-      "name": "Arn Braunschweiger",
+      "name": t.name,
       "jobTitle": "Padeltrainer",
-      "image": "https://padelhubhoorn.nl/arn-photo.jpg",
+      "image": `https://padelhubhoorn.nl${t.photoSrc}`,
       "worksFor": { "@id": "https://padelhubhoorn.nl/#business" },
-    },
-    {
-      "@type": "Person",
-      "name": "Wessel Molenkamp",
-      "jobTitle": "Padeltrainer",
-      "image": "https://padelhubhoorn.nl/wessel-photo.jpg",
-      "worksFor": { "@id": "https://padelhubhoorn.nl/#business" },
-    },
+    })),
   ],
 };
 

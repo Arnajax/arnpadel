@@ -1,10 +1,16 @@
+import { TRAINERS } from '../../_lib/trainers'
 import { NextResponse } from 'next/server'
 import { VPS_BASE_URL } from '../../_lib/vps'
 
 export async function POST(req: Request) {
-  const { name, phone, players, slotIds, trainerId } = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body) return NextResponse.json({ error: 'Ongeldige aanvraag' }, { status: 400 })
+  const { name, phone, players, slotIds, trainerId } = body
   const trainer_id = trainerId ?? 'arn'
 
+  if (!TRAINERS.some(t => t.id === trainer_id && t.bookable)) {
+    return NextResponse.json({ error: 'Deze trainer is niet beschikbaar.' }, { status: 400 })
+  }
   if (!Array.isArray(slotIds) || slotIds.length === 0) {
     return NextResponse.json({ error: 'slotIds ontbreekt of leeg' }, { status: 400 })
   }
