@@ -104,3 +104,20 @@ test("laatste baan weg bij verzenden geeft een nieuwe keuze en geen bevestiging"
   await expect(page.locator(".bk-slot-time")).toHaveText(["11:00"]);
   await expect(page.locator(".success-card")).toHaveCount(0);
 });
+
+test("open kalender ververst na een kwartier", async ({ page }) => {
+  await page.clock.install();
+  let requests = 0;
+  page.on("request", r => {
+    if (r.url().endsWith("/api/slots")) requests++;
+  });
+  await page.goto("/?trainer=arn");
+  await expect(page.locator(".bk-cell--avail").first()).toBeVisible();
+  expect(requests).toBe(1);
+  await page.clock.fastForward(14 * 60_000);
+  expect(requests).toBe(1);
+  const refresh = page.waitForResponse(r => r.url().endsWith("/api/slots"));
+  await page.clock.fastForward(60_000);
+  expect((await refresh).ok()).toBe(true);
+  expect(requests).toBe(2);
+});

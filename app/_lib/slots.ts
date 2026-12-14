@@ -23,7 +23,7 @@ export interface Slot {
   trainer_name?: string;
 }
 
-// De boekingsdienst bewaart zelf al 30 seconden aan resultaten.
+// Alleen de boekingsdienst bewaart het planbord, maximaal een kwartier.
 export async function fetchSlots(): Promise<Slot[]> {
   const res = await fetch(VPS_SLOTS_URL, {
     cache: "no-store",
