@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef, useMemo } from "react";
 import { DistortionWave } from "distortion-waves";
 import { motion, AnimatePresence } from "framer-motion";
 import { ThinkingOrb } from "thinking-orbs";
@@ -93,12 +93,9 @@ function CheckCircle() {
   );
 }
 
-export default function HomePageClient({
-  initialSlots,
-}: {
-  initialSlots: Slot[];
-}) {
-  const [slots, setSlots]           = useState<Slot[]>(initialSlots);
+export default function HomePageClient() {
+  const [slots, setSlots] = useState<Slot[]>([]);
+  const [schedule, setSchedule] = useState<"loading" | "ready" | "error">("loading");
   const [selectedTrainer, setSelectedTrainer] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedSlotIds, setSelectedSlotIds] = useState<Set<SlotId>>(() => new Set());
@@ -169,16 +166,55 @@ export default function HomePageClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Slots gefilterd op geselecteerde trainer
-  const filteredSlots = useMemo(() => {
-    if (!selectedTrainer) return slots;
-    return slots.filter((s) => s.trainer_id === selectedTrainer);
-  }, [slots, selectedTrainer]);
+  // Laat de homepage direct zien. Controleer het planbord pas bij de trainerkeuze
+  // en houd de kalender actueel zolang de bezoeker hem bekijkt.
+  const updateSchedule = useEffectEvent((next: Slot[] | null) => {
+    if (submitting || successData) return;
+    const available = (next ?? []).filter(s => s.trainer_id === selectedTrainer);
+    setSlots(available);
+    setSchedule(next ? "ready" : "error");
+    const kept = available.filter(s => selectedSlotIds.has(s.id));
+    if (selectedDate && !available.some(s => slotDateKey(s.date) === selectedDate)) {
+      setSelectedDate(kept.length ? slotDateKey(kept[0].date) : null);
+    }
+    if (kept.length !== selectedSlotIds.size) {
+      setSelectedSlotIds(new Set(kept.map(s => s.id)));
+      setError(next ? "Een gekozen tijd is vervallen. Controleer je selectie." : null);
+    }
+  });
+
+  useEffect(() => {
+    if (!selectedTrainer || submitting || successData) return;
+    const controller = new AbortController();
+    let busy = false;
+    async function refresh() {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const res = await fetch("/api/slots", { cache: "no-store", signal: controller.signal });
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        if (!controller.signal.aborted) updateSchedule(upcomingSlots(data.slots));
+      } catch {
+        if (!controller.signal.aborted) updateSchedule(null);
+      } finally {
+        busy = false;
+      }
+    }
+    if (schedule === "loading") void refresh();
+    const timer = window.setInterval(refresh, 30_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [selectedTrainer, submitting, successData, schedule]);
 
   const firstMonth = useMemo(() => {
-    const first = filteredSlots.map(s => slotDateKey(s.date)).sort()[0];
+    const first = slots.map(s => slotDateKey(s.date)).sort()[0];
     return first ? parseDateLocal(first) : new Date();
-  }, [filteredSlots]);
+  }, [slots]);
   const viewYear = (chosenMonth ?? firstMonth).getFullYear();
   const viewMonth = (chosenMonth ?? firstMonth).getMonth();
 
@@ -220,20 +256,20 @@ export default function HomePageClient({
 
   const slotsByDate = useMemo(() => {
     const map = new Map<string, Slot[]>();
-    for (const s of filteredSlots) {
+    for (const s of slots) {
       const k = slotDateKey(s.date);
       if (!map.has(k)) map.set(k, []);
       map.get(k)!.push(s);
     }
     return map;
-  }, [filteredSlots]);
+  }, [slots]);
 
   // Slot-lookup voor cart-render
   const slotById = useMemo(() => {
     const map = new Map<SlotId, Slot>();
-    for (const s of filteredSlots) map.set(s.id, s);
+    for (const s of slots) map.set(s.id, s);
     return map;
-  }, [filteredSlots]);
+  }, [slots]);
 
   // Count badges per kalenderdag: hoeveel slots staan in cart op die dag
   const selectedCountByDate = useMemo(() => {
@@ -301,7 +337,7 @@ export default function HomePageClient({
     // De gebruiker kan al verder klikken terwijl de bevestiging nog beweegt.
     const booked = new Set(successData?.bookedSlots.map(s => s.id));
     setChosenMonth(null);
-    setSlots(current => upcomingSlots(current.filter(s => s.trainer_id !== selectedTrainer || !booked.has(s.id))));
+    setSlots(current => upcomingSlots(current.filter(s => !booked.has(s.id))));
     setSelectedDate(null);
     setSelectedSlotIds(new Set());
     setError(null);
@@ -312,6 +348,7 @@ export default function HomePageClient({
   function handleSelectTrainer(trainerId: string) {
     if (submitting && !successData) return;
     resetSelection();
+    setSchedule("loading");
     setSelectedTrainer(trainerId);
   }
   function handleBackToTrainers() {
@@ -367,6 +404,10 @@ export default function HomePageClient({
         }
       }
       if (bookedSlots.length === 0) {
+        if (failedSlots.length) {
+          setSelectedSlotIds(new Set());
+          setSchedule("loading");
+        }
         throw new Error(payload.message ?? "Geen van de slots kon worden geboekt — ze zijn waarschijnlijk net vergeven.");
       }
       const trainer = TRAINERS.find(t => t.id === selectedTrainer) ?? TRAINERS[0];
@@ -564,7 +605,12 @@ export default function HomePageClient({
                 <button className="cal-trainer-bar-back" onClick={handleBackToTrainers}>← andere trainer</button>
               </div>
               <div>
-                {filteredSlots.length === 0 ? (
+                {error && selectedSlotIds.size === 0 && <div role="alert" className="error-msg">{error}</div>}
+                {schedule !== "ready" ? (
+                  <div className="empty-state" role="status">
+                    {schedule === "loading" ? "Vrije banen controleren…" : "We kunnen de banen nu niet controleren. We proberen het zo opnieuw."}
+                  </div>
+                ) : slots.length === 0 ? (
                   <div className="empty-state">
                     Geen beschikbare lessen bij {selectedTrainerData?.name ?? "deze trainer"} — check later opnieuw of kies een andere trainer.
                   </div>
@@ -703,7 +749,7 @@ export default function HomePageClient({
                                 <small className="bk-cart-note">incl. baanhuur (€20 dal / €30 piek: vanaf 17:00 &amp; weekend)</small>
                               </div>
 
-                              {error && <div className="error-msg">{error}</div>}
+                              {error && <div role="alert" className="error-msg">{error}</div>}
                               <form onSubmit={handleSubmit} className="bk-form">
                                 <div className="field">
                                   <label className="field-label">Aantal spelers <small style={{ fontWeight: 400, color: "#666" }}>(geldt voor alle gekozen lessen)</small></label>
