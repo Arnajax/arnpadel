@@ -21,6 +21,7 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       PHH_VPS_URL: NEP_VPS,
+      PHH_SHARED_SECRET: "proefsleutel",
       NODE_OPTIONS: "--import ./tests/e2e/nep-vps.mjs",
     },
   },

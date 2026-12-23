@@ -11,7 +11,7 @@ import FloatingBookCTA from "./components/FloatingBookCTA";
 import Motion from "./components/Motion";
 import InstallPrompt from "./components/InstallPrompt";
 import { TRAINERS } from "./_lib/trainers";
-import { PRICE_FROM } from "./_lib/constants";
+import { BOEKING_ONZEKER, PRICE_FROM } from "./_lib/constants";
 import { canonicalPhone, formatPhone, phoneError } from "./_lib/phone";
 import { upcomingSlots } from "./_lib/availability";
 import type { Slot } from "./_lib/slots";
@@ -37,6 +37,31 @@ const DAY_FULL_NL  = ["Zondag","Maandag","Dinsdag","Woensdag","Donderdag","Vrijd
 const CAL_HEADERS  = ["Ma","Di","Wo","Do","Vr","Za","Zo"];
 const MONTH_LONG_NL  = ["Januari","Februari","Maart","April","Mei","Juni","Juli","Augustus","September","Oktober","November","December"];
 const MONTH_SHORT_NL = ["jan","feb","mrt","apr","mei","jun","jul","aug","sep","okt","nov","dec"];
+// Kijkt na een onduidelijke uitkomst of de gekozen tijden nog vrij zijn. Een aanvraag haalt een tijd
+// van de site zodra hij verwerkt is. Dat kan daarna nog een halve minuut wisselen (sheet-script), dus
+// pas na 50 seconden vrij telt als niet doorgekomen. null = niet na te kijken.
+async function tijdenNogVrij(slotIds: Slot["id"][]): Promise<boolean | null> {
+  let vrij: boolean | null = null;
+  for (const seconden of [5, 10, 15, 20]) {
+    await new Promise(klaar => setTimeout(klaar, seconden * 1000));
+    try {
+      const res = await fetch("/api/slots", { cache: "no-store", signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new Error();
+      const { slots } = await res.json() as { slots: Slot[] };
+      vrij = slotIds.every(id => slots.some(s => s.id === id));
+    } catch {
+      vrij = null;
+    }
+    if (vrij === false) return false;
+  }
+  return vrij;
+}
+
+class OnzekereBoeking extends Error {}
+
+// Vervalt de selectie, dan staat de melding boven de kalender: op een telefoon buiten beeld.
+const inBeeld = (el: HTMLElement | null) => el?.scrollIntoView({ behavior: "smooth", block: "center" });
+
 const CONTACT_STORAGE_KEY = "arnpadel-booking-contact";
 
 function toDateKey(d: Date): string {
@@ -130,6 +155,7 @@ export default function HomePageClient() {
     trainerName: string;
   } | null>(null);
   const [error, setError]           = useState<string | null>(null);
+  const [nakijken, setNakijken]     = useState(false);
   const [installPromptOpen, setInstallPromptOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -373,8 +399,8 @@ export default function HomePageClient() {
     if (!phoneCanon) { setError(phoneError(formData.phone) ?? "Vul je 06-nummer in."); return; }
     setSubmitting(true);
     setError(null);
+    const slotIds = Array.from(selectedSlotIds);
     try {
-      const slotIds = Array.from(selectedSlotIds);
       const res = await fetch("/api/booking", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -385,12 +411,13 @@ export default function HomePageClient() {
           slotIds,
           trainerId: selectedTrainer,
         }),
-      });
+      }).catch(() => { throw new OnzekereBoeking(); });
       const payload = await res.json().catch(() => null) as
         | { success?: boolean; results?: BookingResult[]; message?: string; error?: string }
         | null;
-      if (!res.ok || !payload) {
-        throw new Error(payload?.error ?? payload?.message ?? `Fout: ${res.status}`);
+      if (!payload || res.status >= 500) throw new OnzekereBoeking();
+      if (!res.ok) {
+        throw new Error(payload.error ?? payload.message ?? `Fout: ${res.status}`);
       }
       const results: BookingResult[] = payload.results ?? [];
       const bookedSlots: Slot[] = [];
@@ -422,7 +449,25 @@ export default function HomePageClient() {
       // De knop blijft op "Versturen…" tot de golf klaar is (onFinish): geen tweede klik en geen
       // terugspringende knop terwijl het pakket de foto's maakt. De selectie wist onFinish ook.
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Er is iets misgegaan.");
+      if (err instanceof OnzekereBoeking) {
+        setNakijken(true);
+        setError("De verbinding viel weg. We kijken na of je aanvraag binnen is. Dit duurt ongeveer een minuut.");
+        const vrij = await tijdenNogVrij(slotIds);
+        setNakijken(false);
+        const een = slotIds.length === 1;
+        if (vrij) {
+          setError(`Je aanvraag is niet doorgekomen. Je ${een ? "tijd is" : "tijden zijn"} nog vrij, dus je kunt hem opnieuw versturen.`);
+        } else if (vrij === false) {
+          const trainer = TRAINERS.find(t => t.id === selectedTrainer) ?? TRAINERS[0];
+          setSelectedSlotIds(new Set());
+          setSchedule("loading");
+          setError(`${een ? "Je tijd is" : "Een of meer van je tijden zijn"} niet meer vrij. Waarschijnlijk is je aanvraag binnen en dan appt ${trainer.name.split(" ")[0]} je. Hoor je niets? Kies dan een andere tijd.`);
+        } else {
+          setError(BOEKING_ONZEKER);
+        }
+      } else {
+        setError(err instanceof Error ? err.message : "Er is iets misgegaan.");
+      }
       setSubmitting(false);
     }
   }
@@ -605,7 +650,7 @@ export default function HomePageClient() {
                 <button className="cal-trainer-bar-back" onClick={handleBackToTrainers}>← andere trainer</button>
               </div>
               <div>
-                {error && selectedSlotIds.size === 0 && <div role="alert" className="error-msg">{error}</div>}
+                {error && selectedSlotIds.size === 0 && <div ref={inBeeld} role="alert" className="error-msg">{error}</div>}
                 {schedule !== "ready" ? (
                   <div className="empty-state" role="status">
                     {schedule === "loading" ? "Vrije banen controleren…" : "We kunnen de banen nu niet controleren. We proberen het zo opnieuw."}
@@ -808,7 +853,7 @@ export default function HomePageClient() {
                                 </div>
                                 <button type="submit" ref={submitRef} disabled={submitting || tooManyPlayers || !phoneCanon} className="btn-confirm">
                                   {submitting
-                                    ? <span className="spinner-row"><ThinkingOrb state="composing" size={20} theme="dark" aria-label="Boeking versturen…" />Versturen…</span>
+                                    ? <span className="spinner-row"><ThinkingOrb state="composing" size={20} theme="dark" aria-label={nakijken ? "Aanvraag nakijken…" : "Boeking versturen…"} />{nakijken ? "Even nakijken…" : "Versturen…"}</span>
                                     : cartSlots.length === 1
                                       ? "Bevestig boeking"
                                       : `Bevestig boeking (${cartSlots.length} lessen · €${totalPrice})`}
