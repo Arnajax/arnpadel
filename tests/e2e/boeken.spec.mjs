@@ -122,22 +122,44 @@ test("open kalender ververst na een kwartier", async ({ page }) => {
   expect(requests).toBe(2);
 });
 
-// Bij een onduidelijke uitkomst kan de boeking al binnen zijn: nooit aansporen tot meteen opnieuw versturen.
-for (const [naam, antwoord] of [
-  ["verbinding valt weg", route => route.abort("internetdisconnected")],
-  ["onleesbaar antwoord", route => route.fulfill({ status: 502, contentType: "text/html", body: "<html>" })],
+// Bij een onduidelijke uitkomst kan de boeking al binnen zijn: de site kijkt zelf na of de tijd nog vrij is.
+const wegvallen = route => route.abort("internetdisconnected");
+const html502 = route => route.fulfill({ status: 502, contentType: "text/html", body: "<html>" });
+const fout503 = route => route.fulfill({ status: 503, json: { error: "interne fout" } });
+for (const [naam, antwoord, daarna, verwacht, opnieuw] of [
+  ["wegvallen, tijd nog vrij", wegvallen, ["10:00", "11:00"], "niet doorgekomen", true],
+  ["onleesbaar antwoord, tijd weg", html502, ["11:00"], "Waarschijnlijk is je aanvraag binnen en dan appt Arn je", false],
+  ["serverfout, laatste tijd weg", fout503, [], "Waarschijnlijk is je aanvraag binnen", false],
+  ["wegvallen, niet na te kijken", wegvallen, null, "misschien al binnen", true],
 ]) {
-  test(`${naam} tijdens versturen waarschuwt tegen dubbel boeken`, async ({ page }) => {
+  test(`dubbel boeken: ${naam}`, async ({ page }) => {
+    let tijden = ["10:00", "11:00"];
     let verzoeken = 0;
-    await page.route("**/api/booking", route => { verzoeken++; return antwoord(route); });
+    await page.route("**/api/slots", route => tijden ? route.fulfill({
+      json: { slots: tijden.map(time => ({ id: time, date: slot.datum, time, duration: 60, maxPlayers: 4, trainer_id: "arn" })) },
+    }) : route.abort("internetdisconnected"));
+    await page.route("**/api/booking", route => { verzoeken++; tijden = daarna; return antwoord(route); });
+    await page.clock.install();
     await page.goto("/?trainer=arn");
     await page.locator(".bk-cell--avail").first().click();
     await page.locator(".bk-slot-row").first().click();
     await page.getByLabel("Naam").fill("Test Speler");
     await page.getByLabel("Telefoon").fill("06 12 34 56 78");
     await page.getByRole("button", { name: "Bevestig boeking" }).click();
-    await expect(page.locator(".error-msg")).toContainText("misschien al binnen");
-    await expect(page.locator(".error-msg")).toContainText("niet meteen opnieuw");
+    const melding = page.locator(".error-msg");
+    await expect(melding).toContainText("We kijken na of je aanvraag binnen is");
+    await expect(page.locator(".btn-confirm")).toBeDisabled();
+    // Vlak na het versturen zegt "nog vrij" niets: dan niet uitnodigen om opnieuw te versturen.
+    await page.clock.fastForward(6_000);
+    if (opnieuw) await expect(melding).toContainText("We kijken na of je aanvraag binnen is");
+    await expect(async () => {
+      await page.clock.fastForward(20_000);
+      await expect(melding).toContainText(verwacht, { timeout: 300 });
+    }).toPass({ timeout: 10_000 });
+    await expect(page.locator(".btn-confirm")).toHaveCount(opnieuw ? 1 : 0);
+    if (opnieuw) await expect(page.locator(".btn-confirm")).toBeEnabled();
+    await page.clock.runFor(1_000);
+    await expect(melding).toBeInViewport({ ratio: 1 });
     await expect(page.locator(".success-card")).toHaveCount(0);
     expect(verzoeken).toBe(1);
   });
