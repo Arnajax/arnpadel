@@ -1,6 +1,7 @@
 import { TRAINERS } from '../../_lib/trainers'
 import { NextResponse } from 'next/server'
 import { VPS_BASE_URL } from '../../_lib/vps'
+import { BOEKING_ONZEKER } from '../../_lib/constants'
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null)
@@ -29,19 +30,14 @@ export async function POST(req: Request) {
       signal: AbortSignal.timeout(20000),
     })
 
+    if (vpsRes.status >= 500) {
+      return NextResponse.json({ error: BOEKING_ONZEKER }, { status: vpsRes.status })
+    }
     const data = await vpsRes.json()
     return NextResponse.json(data, { status: vpsRes.ok ? 200 : vpsRes.status })
   } catch (err) {
-    // Time-out kan optreden nádat de VPS de boeking al wegschreef → niet
-    // aansporen tot blind opnieuw indienen (dat geeft dubbele boekingen).
+    // De VPS kan de boeking al hebben weggeschreven, ook bij een time-out of onleesbaar antwoord.
     const timedOut = err instanceof Error && err.name === 'TimeoutError'
-    return NextResponse.json(
-      {
-        error: timedOut
-          ? 'Het duurde langer dan verwacht. Je aanvraag is mogelijk wél ontvangen — check WhatsApp of wacht even, dien niet meteen opnieuw in.'
-          : 'Kon de boeking niet verwerken. Probeer het zo opnieuw.',
-      },
-      { status: timedOut ? 504 : 502 },
-    )
+    return NextResponse.json({ error: BOEKING_ONZEKER }, { status: timedOut ? 504 : 502 })
   }
 }

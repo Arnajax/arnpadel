@@ -11,7 +11,7 @@ import FloatingBookCTA from "./components/FloatingBookCTA";
 import Motion from "./components/Motion";
 import InstallPrompt from "./components/InstallPrompt";
 import { TRAINERS } from "./_lib/trainers";
-import { PRICE_FROM } from "./_lib/constants";
+import { BOEKING_ONZEKER, PRICE_FROM } from "./_lib/constants";
 import { canonicalPhone, formatPhone, phoneError } from "./_lib/phone";
 import { upcomingSlots } from "./_lib/availability";
 import type { Slot } from "./_lib/slots";
@@ -385,12 +385,13 @@ export default function HomePageClient() {
           slotIds,
           trainerId: selectedTrainer,
         }),
-      });
+      }).catch(() => { throw new Error(BOEKING_ONZEKER); });
       const payload = await res.json().catch(() => null) as
         | { success?: boolean; results?: BookingResult[]; message?: string; error?: string }
         | null;
-      if (!res.ok || !payload) {
-        throw new Error(payload?.error ?? payload?.message ?? `Fout: ${res.status}`);
+      if (!payload) throw new Error(BOEKING_ONZEKER);
+      if (!res.ok) {
+        throw new Error(payload.error ?? payload.message ?? `Fout: ${res.status}`);
       }
       const results: BookingResult[] = payload.results ?? [];
       const bookedSlots: Slot[] = [];

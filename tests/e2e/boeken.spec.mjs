@@ -121,3 +121,30 @@ test("open kalender ververst na een kwartier", async ({ page }) => {
   expect((await refresh).ok()).toBe(true);
   expect(requests).toBe(2);
 });
+
+// Bij een onduidelijke uitkomst kan de boeking al binnen zijn: nooit aansporen tot meteen opnieuw versturen.
+for (const [naam, antwoord] of [
+  ["verbinding valt weg", route => route.abort("internetdisconnected")],
+  ["onleesbaar antwoord", route => route.fulfill({ status: 502, contentType: "text/html", body: "<html>" })],
+]) {
+  test(`${naam} tijdens versturen waarschuwt tegen dubbel boeken`, async ({ page }) => {
+    let verzoeken = 0;
+    await page.route("**/api/booking", route => { verzoeken++; return antwoord(route); });
+    await page.goto("/?trainer=arn");
+    await page.locator(".bk-cell--avail").first().click();
+    await page.locator(".bk-slot-row").first().click();
+    await page.getByLabel("Naam").fill("Test Speler");
+    await page.getByLabel("Telefoon").fill("06 12 34 56 78");
+    await page.getByRole("button", { name: "Bevestig boeking" }).click();
+    await expect(page.locator(".error-msg")).toContainText("misschien al binnen");
+    await expect(page.locator(".error-msg")).toContainText("niet meteen opnieuw");
+    await expect(page.locator(".success-card")).toHaveCount(0);
+    expect(verzoeken).toBe(1);
+  });
+}
+
+test("serverfout bij het boeken waarschuwt tegen dubbel boeken", async ({ request }) => {
+  const res = await request.post("/api/booking", { data: { trainerId: "arn", slotIds: [slot.id] } });
+  expect(res.status()).toBe(503);
+  expect((await res.json()).error).toContain("misschien al binnen");
+});
