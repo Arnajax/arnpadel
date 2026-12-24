@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Lokale mappen buiten git (zie .gitignore); horen niet bij de site.
+    "e2e/**",
+    "padel-booking/**",
   ]),
 ]);
 

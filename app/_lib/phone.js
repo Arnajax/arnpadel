@@ -1,9 +1,11 @@
 // Telefoonvalidatie voor NL mobiele nummers.
 //
-// Spiegelt exact `canonical_phone()` in padel_booking.py op de VPS. Client en server
+// Spiegelt `canonical_phone()` in padel_booking.py op de VPS. Client en server
 // moeten hetzelfde nummer goed- of afkeuren, anders passeert een boeking het formulier
 // en krijgt de klant alsnog een 400 van de server. tests/phone.test.mjs bewaakt dat
 // die pariteit blijft kloppen (dezelfde testcases als de Python-kant).
+// Eén bewuste uitzondering: de extra 0 in "+31 (0)6 …" halen we hier weg. De server
+// krijgt van de site altijd het opgeschoonde nummer en hoeft die vorm niet te kennen.
 //
 // Waarom dit bestaat: telefoon is het enige kanaal naar de leerling. Een typefout
 // betekende voorheen een geaccepteerde boeking met een onbereikbare klant — de fout
@@ -25,7 +27,7 @@ export function canonicalPhone(raw) {
   if (!/^\d+$/.test(digits)) return null;
 
   let local;
-  if (digits.startsWith("31")) local = digits.slice(2);
+  if (digits.startsWith("31")) local = digits.slice(2).replace(/^0/, "");
   else if (digits.startsWith("06")) local = digits.slice(1);
   else if (digits.startsWith("6")) local = digits;
   else return null;
@@ -63,7 +65,7 @@ export function phoneError(raw) {
   }
 
   let local = null;
-  if (digits.startsWith("31")) local = digits.slice(2);
+  if (digits.startsWith("31")) local = digits.slice(2).replace(/^0/, "");
   else if (digits.startsWith("06")) local = digits.slice(1);
   else if (digits.startsWith("6")) local = digits;
 

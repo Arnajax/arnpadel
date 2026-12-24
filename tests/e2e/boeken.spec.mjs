@@ -51,6 +51,28 @@ test("een les boeken bij Arn komt tot de bevestiging", async ({ page }) => {
   expect(echteApi).toEqual([]);
 });
 
+test("naam van alleen spaties wordt niet verstuurd, +31 (0)6 wel", async ({ page }) => {
+  const boekingen = [];
+  await page.route("**/api/booking", (route) => {
+    boekingen.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: { success: true, results: [{ slot_id: slot.id, ok: true, datum: slot.datum, tijd: slot.tijd }] },
+    });
+  });
+  await page.goto("/?trainer=arn");
+  await page.locator(".bk-cell--avail").first().click();
+  await page.locator(".bk-slot-row").first().click();
+  await page.getByLabel("Naam").fill("   ");
+  await page.getByLabel("Telefoon").fill("+31 (0)6 12345678");
+  await page.getByRole("button", { name: "Bevestig boeking" }).click();
+  await expect(page.locator(".error-msg")).toContainText("Vul je naam in.");
+  expect(boekingen).toEqual([]);
+  await page.getByLabel("Naam").fill(" Test Speler ");
+  await page.getByRole("button", { name: "Bevestig boeking" }).click();
+  await expect(page.locator(".success-card")).toBeVisible();
+  expect(boekingen.map(({ name, phone }) => [name, phone])).toEqual([["Test Speler", "+31612345678"]]);
+});
+
 test("verstreken tijden en inactieve trainers zijn niet te boeken", async ({ request }) => {
   const { slots } = await (await request.get("/api/slots")).json();
   expect(slots.map(s => s.id)).toEqual([90001, 90002, 90003]);
@@ -169,4 +191,13 @@ test("serverfout bij het boeken waarschuwt tegen dubbel boeken", async ({ reques
   const res = await request.post("/api/booking", { data: { trainerId: "arn", slotIds: [slot.id] } });
   expect(res.status()).toBe(503);
   expect((await res.json()).error).toContain("misschien al binnen");
+});
+
+test("agenda-link geeft alleen een lesnummer door aan de server", async ({ request }) => {
+  // De nep-VPS antwoordt met een les-lijst op /slots; die mag via deze route nooit terugkomen.
+  for (const fout of ["..%2Fslots", "..%2F..%2Fgeheim%3Fx%3D1", "a%22b"]) {
+    const res = await request.get(`/api/ical/${fout}`);
+    expect(res.status(), fout).toBe(404);
+    expect(await res.text()).not.toContain("slots");
+  }
 });

@@ -396,6 +396,8 @@ export default function HomePageClient() {
       setError("Een gekozen tijd is al voorbij. Haal die uit je selectie.");
       return;
     }
+    const name = formData.name.trim();
+    if (!name) { setError("Vul je naam in."); return; }
     if (!phoneCanon) { setError(phoneError(formData.phone) ?? "Vul je 06-nummer in."); return; }
     setSubmitting(true);
     setError(null);
@@ -405,7 +407,7 @@ export default function HomePageClient() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: formData.name,
+          name,
           phone: phoneCanon,
           players: formData.players,
           slotIds,
