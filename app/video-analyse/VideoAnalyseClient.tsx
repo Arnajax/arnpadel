@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { canonicalPhone, formatPhone, phoneError } from "../_lib/phone";
+import { AANVRAAG_ONZEKER } from "../_lib/constants";
 
 type Niveau = "beginner" | "gevorderd" | "competitie";
 const NIVEAUS: { id: Niveau; label: string }[] = [
@@ -53,10 +54,10 @@ export default function VideoAnalyseClient() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...form, telefoon: telefoonCanon, niveau }),
-      });
-      const data = (await res.json().catch(() => null)) as { error?: string } | null;
-      if (!res.ok) {
-        throw new Error(data?.error ?? `Er ging iets mis (${res.status}).`);
+      }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as { error?: string } | null;
+      if (!res?.ok || !data) {
+        throw new Error(data?.error ?? AANVRAAG_ONZEKER);
       }
       setSuccess(true);
     } catch (err) {
