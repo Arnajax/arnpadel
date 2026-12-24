@@ -192,3 +192,12 @@ test("serverfout bij het boeken waarschuwt tegen dubbel boeken", async ({ reques
   expect(res.status()).toBe(503);
   expect((await res.json()).error).toContain("misschien al binnen");
 });
+
+test("agenda-link geeft alleen een lesnummer door aan de server", async ({ request }) => {
+  // De nep-VPS antwoordt met een les-lijst op /slots; die mag via deze route nooit terugkomen.
+  for (const fout of ["..%2Fslots", "..%2F..%2Fgeheim%3Fx%3D1", "a%22b"]) {
+    const res = await request.get(`/api/ical/${fout}`);
+    expect(res.status(), fout).toBe(404);
+    expect(await res.text()).not.toContain("slots");
+  }
+});

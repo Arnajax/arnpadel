@@ -6,6 +6,10 @@ export async function GET(
   { params }: { params: Promise<{ slot_id: string }> }
 ) {
   const { slot_id } = await params
+  // Alleen een kaal lesnummer: met "../" zou de bezoeker elk ander adres op de server kunnen opvragen.
+  if (!/^[\w-]+$/.test(slot_id)) {
+    return NextResponse.json({ error: 'Slot niet gevonden' }, { status: 404 })
+  }
   const vpsRes = await fetch(`${VPS_BASE_URL}/ical/${slot_id}`)
 
   if (!vpsRes.ok) {
