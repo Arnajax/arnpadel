@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { canonicalPhone, formatPhone, phoneError } from "../_lib/phone";
+import { AANVRAAG_ONZEKER } from "../_lib/constants";
 
 // Indicatie-prijslogica — moet de CLINIC_*-constanten in padel_booking.py spiegelen.
 // De server blijft autoritatief: bij verzenden komt het echte bedrag terug.
@@ -80,12 +81,12 @@ export default function ClinicsClient() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...form, ...extras, type, telefoon: telefoonCanon, deelnemers: Number(form.deelnemers) }),
-      });
-      const data = (await res.json().catch(() => null)) as
+      }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as
         | (OfferteResult & { error?: string })
         | null;
-      if (!res.ok || !data) {
-        throw new Error(data?.error ?? `Er ging iets mis (${res.status}).`);
+      if (!res?.ok || !data) {
+        throw new Error(data?.error ?? AANVRAAG_ONZEKER);
       }
       setSuccess(data);
     } catch (err) {

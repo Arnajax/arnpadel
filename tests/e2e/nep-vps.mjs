@@ -17,6 +17,14 @@ globalThis.fetch = async (input, init) => {
   }
   if (url.startsWith(NEP_VPS)) {
     if (new URL(url).pathname === "/slots") return Response.json({ slots: NEP_SLOTS });
+    if (["/clinic-offerte", "/video-analyse"].includes(new URL(url).pathname)) {
+      // Storingen voor formulieren.spec.mjs, gekozen met de ingevulde naam.
+      const { naam, contactpersoon } = JSON.parse(init.body);
+      const wie = naam ?? contactpersoon;
+      if (wie === "Test Onleesbaar") return new Response("<html>", { status: 200 });
+      if (wie === "Test Storing") return new Response("<html>", { status: 502 });
+      if (wie === "Test Onbereikbaar") throw new Error("nep-vps: onbereikbaar");
+    }
     console.error(`[nep-vps] onverwacht verzoek: ${url}`);
     return Response.json({ error: "nep-vps: onverwacht verzoek" }, { status: 503 });
   }

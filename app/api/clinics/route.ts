@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { forwardSigned, clientIp, readJsonBody } from "../_lib/phhClient";
+import { AANVRAAG_ONZEKER } from "../../_lib/constants";
 
 const TYPES = new Set(["bedrijfsuitje", "vrienden"]);
 
@@ -45,6 +46,10 @@ export async function POST(req: Request) {
   };
 
   const result = await forwardSigned("/clinic-offerte", payload);
+  // De VPS kan de aanvraag al hebben weggeschreven, ook bij een time-out of onleesbaar antwoord.
+  if (result.ok ? !result.data : result.status >= 500) {
+    return NextResponse.json({ error: AANVRAAG_ONZEKER }, { status: 502 });
+  }
   if (!result.ok) {
     const status = result.status === 429 ? 429 : 502;
     return NextResponse.json({ error: result.error }, { status });
