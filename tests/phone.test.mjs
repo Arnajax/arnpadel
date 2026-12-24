@@ -35,6 +35,15 @@ test("canonicalPhone normaliseert en weigert volgens verwachting", () => {
   }
 });
 
+test("de extra 0 in +31 (0)6 telt niet mee", () => {
+  for (const input of ["+31 (0)6 12345678", "0031 (0)6 12 34 56 78", "+31 06 12345678"]) {
+    assert.equal(canonicalPhone(input), "+31612345678", input);
+    assert.equal(phoneError(input), null, input);
+  }
+  assert.equal(canonicalPhone("+31 (0)72 5123456"), null);
+  assert.match(phoneError("+31 (0)6 1234567"), /9 cijfers/);
+});
+
 test("phoneError zwijgt bij leeg en bij geldig, en benoemt de fout anders", () => {
   assert.equal(phoneError(""), null);
   assert.equal(phoneError("0612345678"), null);
