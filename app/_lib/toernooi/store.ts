@@ -1,12 +1,11 @@
-// Opslag voor de toernooitool. Productie: Upstash Redis (sinds 4 okt; de gratis Blob-limiet van
-// 2.000 schrijfacties per maand bleek te krap). Vercel Blob blijft als terugval. Lokaal en in tests:
-// een map op schijf met dezelfde spelregels (etag + "alleen schrijven als niemand ertussen kwam"),
-// zodat de gelijktijdigheidstest ook lokaal iets bewijst.
+// Opslag voor de toernooitool. Productie: Upstash Redis, zonder terugval: een tweede opslag zou
+// bij een storing stil leeg zijn. De gratis database wordt weggezet als er ruim twee weken niets
+// gebeurt; /api/toernooi/gezond houdt hem wakker. Lokaal en in tests: een map op schijf met dezelfde
+// spelregels (etag + "alleen schrijven als niemand ertussen kwam"), zodat de gelijktijdigheidstest ook lokaal iets bewijst.
 
 import crypto from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { BlobPreconditionFailedError, del, get, list, put } from "@vercel/blob";
 import { Redis } from "@upstash/redis";
 
 import { ToernooiError } from "./core.js";
@@ -20,6 +19,8 @@ export interface Store {
   putFile(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
   getFile(path: string): Promise<{ bytes: Uint8Array; contentType: string } | null>;
   deletePrefix(prefix: string): Promise<number>;
+  /** Is dit bereikbaar én de juiste opslag? Leest de herkenningswaarde die er één keer in is gezet. */
+  isOurs(): Promise<boolean>;
 }
 
 // Het toernooi-object komt uit core.js (JS); hier alleen de vorm die de API-laag gebruikt.
@@ -31,74 +32,11 @@ export type Tournament = {
   [key: string]: unknown;
 };
 
+// Een nieuwe, lege database heeft deze niet en telt dus als ongezond.
+const MARKER = "toernooien/_opslag";
+const MARKER_VALUE = "padelhubhoorn-toernooi";
+
 const docPath = (code: string) => `toernooien/${code}.json`;
-
-// ── Vercel Blob ───────────────────────────────────────────────────────────────
-
-async function streamToBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  const buf = await new Response(stream).arrayBuffer();
-  return new Uint8Array(buf);
-}
-
-class BlobStore implements Store {
-  async readDoc(code: string) {
-    // Niet laten inpakken: een gecomprimeerd antwoord krijgt een "zwakke" etag (W/"...") en daarmee
-    // faalt elke voorwaardelijke schrijfactie. Gemeten 3 okt: vanaf ~1 KB document gebeurde dat.
-    const res = await get(docPath(code), { access: "private", useCache: false, headers: { "Accept-Encoding": "identity" } });
-    if (!res || res.statusCode !== 200) return null;
-    const text = new TextDecoder().decode(await streamToBytes(res.stream));
-    return { doc: JSON.parse(text) as Tournament, etag: res.blob.etag.replace(/^W\//, "") };
-  }
-
-  async writeDoc(code: string, doc: Tournament, etag: string | null) {
-    const body = JSON.stringify(doc);
-    try {
-      await put(docPath(code), body, {
-        access: "private",
-        addRandomSuffix: false,
-        contentType: "application/json",
-        cacheControlMaxAge: 60,
-        ...(etag ? { allowOverwrite: true, ifMatch: etag } : { allowOverwrite: false }),
-      });
-    } catch (err) {
-      if (err instanceof BlobPreconditionFailedError) throw new ConflictError("etag");
-      // Blob meldt een gelijktijdige schrijfactie soms als algemene fout: ook gewoon opnieuw proberen.
-      if (err instanceof Error && /conflicting operation|precondition/i.test(err.message)) throw new ConflictError("busy");
-      // Bij aanmaken zonder overwrite: bestaat al = botsing op de code.
-      if (!etag && err instanceof Error && /already exists/i.test(err.message)) throw new ConflictError("exists");
-      throw err;
-    }
-  }
-
-  async putFile(path: string, bytes: Uint8Array, contentType: string) {
-    await put(path, Buffer.from(bytes), {
-      access: "private",
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType,
-    });
-  }
-
-  async getFile(path: string) {
-    const res = await get(path, { access: "private" });
-    if (!res || res.statusCode !== 200) return null;
-    return { bytes: await streamToBytes(res.stream), contentType: res.blob.contentType };
-  }
-
-  async deletePrefix(prefix: string) {
-    let cursor: string | undefined;
-    let count = 0;
-    do {
-      const page = await list({ prefix, cursor, limit: 1000 });
-      if (page.blobs.length) {
-        await del(page.blobs.map((b) => b.url));
-        count += page.blobs.length;
-      }
-      cursor = page.hasMore ? page.cursor : undefined;
-    } while (cursor);
-    return count;
-  }
-}
 
 // ── Upstash Redis ─────────────────────────────────────────────────────────────
 
@@ -152,7 +90,7 @@ class RedisStore implements Store {
     return { bytes: new Uint8Array(Buffer.from(b, "base64")), contentType: type || "application/octet-stream" };
   }
 
-  // Zelfde gedrag als Blob: alles waarvan het pad met `prefix` begint.
+  // Alles waarvan het pad met `prefix` begint.
   async deletePrefix(prefix: string) {
     let cursor = "0";
     let count = 0;
@@ -162,6 +100,10 @@ class RedisStore implements Store {
       cursor = String(next);
     } while (cursor !== "0");
     return count;
+  }
+
+  async isOurs() {
+    return (await this.redis.get<string>(MARKER)) === MARKER_VALUE;
   }
 }
 
@@ -233,7 +175,7 @@ class FsStore implements Store {
     return { bytes: new Uint8Array(bytes), contentType: type };
   }
 
-  // Zelfde gedrag als Blob: alles waarvan het pad met `prefix` begint.
+  // Alles waarvan het pad met `prefix` begint.
   async deletePrefix(prefix: string) {
     const dir = prefix.endsWith("/") ? this.abs(prefix) : dirname(this.abs(prefix));
     const start = prefix.endsWith("/") ? "" : prefix.slice(prefix.lastIndexOf("/") + 1);
@@ -249,6 +191,10 @@ class FsStore implements Store {
     );
     return hits.length;
   }
+
+  async isOurs() {
+    return (await this.readRaw(MARKER))?.toString("utf8") === MARKER_VALUE;
+  }
 }
 
 // ── Keuze van de opslag ───────────────────────────────────────────────────────
@@ -258,14 +204,12 @@ let cached: Store | null = null;
 export function getStore(): Store {
   if (cached) return cached;
   const forceFs = process.env.TOERNOOI_STORE === "fs";
-  const { KV_REST_API_URL: kvUrl, KV_REST_API_TOKEN: kvToken } = process.env;
+  const { TOERNOOI_KV_REST_API_URL: kvUrl, TOERNOOI_KV_REST_API_TOKEN: kvToken } = process.env;
   if (!forceFs && kvUrl && kvToken) {
     cached = new RedisStore(kvUrl, kvToken);
-  } else if (!forceFs && process.env.BLOB_READ_WRITE_TOKEN) {
-    cached = new BlobStore();
   } else {
     // Op Vercel nooit naar schijf: dat zou stilletjes data kwijtraken.
-    if (process.env.VERCEL) throw new Error("Toernooi-opslag niet ingesteld (KV_REST_API_URL/TOKEN ontbreken).");
+    if (process.env.VERCEL) throw new Error("Toernooi-opslag niet ingesteld (TOERNOOI_KV_REST_API_URL/TOKEN ontbreken).");
     cached = new FsStore(process.env.TOERNOOI_FS_ROOT ?? join(process.cwd(), ".toernooi-data"));
   }
   return cached;

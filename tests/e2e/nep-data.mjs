@@ -12,3 +12,6 @@ export const NEP_SLOTS = [
   { id: 90003, datum, tijd: "10:00", duur: 60, max_spelers: 4, trainer_id: "wessel", trainer_name: "Wessel Molenkamp" },
   { id: 90004, datum: "2020-05-01", tijd: "14:00", duur: 60, max_spelers: 4, trainer_id: "arn" },
 ];
+
+// Toernooi-opslag van de proefserver: een map op schijf.
+export const TOERNOOI_MAP = "test-results/toernooi-opslag";
