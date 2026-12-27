@@ -161,16 +161,22 @@ for (const [naam, antwoord, daarna, verwacht, opnieuw] of [
       json: { slots: tijden.map(time => ({ id: time, date: slot.datum, time, duration: 60, maxPlayers: 4, trainer_id: "arn" })) },
     }) : route.abort("internetdisconnected"));
     await page.route("**/api/booking", route => { verzoeken++; tijden = daarna; return antwoord(route); });
+    // Kleine iPhone met de balken van Safari en de knop midden in beeld: de melding staat dan
+    // boven de rand, dus de site moet er zelf naartoe schuiven.
+    await page.setViewportSize({ width: 375, height: 553 });
     await page.clock.install();
     await page.goto("/?trainer=arn");
     await page.locator(".bk-cell--avail").first().click();
     await page.locator(".bk-slot-row").first().click();
     await page.getByLabel("Naam").fill("Test Speler");
     await page.getByLabel("Telefoon").fill("06 12 34 56 78");
+    await page.waitForTimeout(800); // het schuiven naar het formulier is dan klaar
+    await page.locator(".btn-confirm").evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await page.getByRole("button", { name: "Bevestig boeking" }).click();
     const melding = page.locator(".error-msg");
     await expect(melding).toContainText("We kijken na of je aanvraag binnen is");
     await expect(page.locator(".btn-confirm")).toBeDisabled();
+    await expect(melding).toBeInViewport({ ratio: 1 });
     // Vlak na het versturen zegt "nog vrij" niets: dan niet uitnodigen om opnieuw te versturen.
     await page.clock.fastForward(6_000);
     if (opnieuw) await expect(melding).toContainText("We kijken na of je aanvraag binnen is");
