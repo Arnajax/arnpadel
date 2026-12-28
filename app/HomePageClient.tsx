@@ -59,7 +59,7 @@ async function tijdenNogVrij(slotIds: Slot["id"][]): Promise<boolean | null> {
 
 class OnzekereBoeking extends Error {}
 
-// Vervalt de selectie, dan staat de melding boven de kalender: op een telefoon buiten beeld.
+// De melding staat boven het formulier of de kalender: op een telefoon vaak buiten beeld.
 const inBeeld = (el: HTMLElement | null) => el?.scrollIntoView({ behavior: "smooth", block: "center" });
 
 const CONTACT_STORAGE_KEY = "arnpadel-booking-contact";
@@ -796,7 +796,7 @@ export default function HomePageClient() {
                                 <small className="bk-cart-note">incl. baanhuur (€20 dal / €30 piek: vanaf 17:00 &amp; weekend)</small>
                               </div>
 
-                              {error && <div role="alert" className="error-msg">{error}</div>}
+                              {error && <div key={error} ref={inBeeld} role="alert" className="error-msg">{error}</div>}
                               <form onSubmit={handleSubmit} className="bk-form">
                                 <div className="field">
                                   <label className="field-label">Aantal spelers <small style={{ fontWeight: 400, color: "#666" }}>(geldt voor alle gekozen lessen)</small></label>
